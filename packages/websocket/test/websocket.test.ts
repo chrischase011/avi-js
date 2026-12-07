@@ -508,6 +508,31 @@ describe('websocket()', () => {
     expect(iterate).toThrow('read through socket.raw');
   });
 
+  it('refuses a second loop after breaking out of the first', async () => {
+    let again: (() => unknown) | undefined;
+    const url = await serve([
+      {
+        method: 'GET',
+        path: '/',
+        handler: (ctx) =>
+          websocket(ctx, async (socket) => {
+            for await (const message of socket) {
+              await socket.send(message);
+              break;
+            }
+            again = () => socket[Symbol.asyncIterator]();
+          }),
+      },
+    ]);
+    const { ws } = await open(url);
+    ws.send('x');
+    expect(await next(ws)).toBe('x');
+    await vi.waitFor(() => {
+      expect(again).toBeDefined();
+    });
+    expect(again).toThrow('A connection can be iterated only once');
+  });
+
   it('rejects bad options when the route runs', async () => {
     const url = (
       await serve([

@@ -13,6 +13,8 @@ packages share one version.
 - The 426 that `upgrade()` and `websocket()` send to an upgrade request for another protocol said
   `Connection: Upgrade`, which replaced `Connection: close`. A client could then reuse the
   connection the server was closing and get `ECONNRESET`.
+- Iterating a socket again after `break` said it was read through `socket.raw`. It now says
+  `A connection can be iterated only once`.
 
 ## 1.2.0 - 2026-11-24
 

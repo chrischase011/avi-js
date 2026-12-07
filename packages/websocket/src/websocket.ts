@@ -294,10 +294,11 @@ class Connection<T> implements WebSocketConnection<T> {
   }
 
   [Symbol.asyncIterator](): AsyncIterator<T> {
+    // Breaking out of a loop also detaches, so this check comes first.
+    if (this.#iterating) throw new Error('A connection can be iterated only once');
     if (this.#detached) {
       throw new Error('This connection is read through socket.raw; it cannot be iterated too');
     }
-    if (this.#iterating) throw new Error('A connection can be iterated only once');
     this.#iterating = true;
     return {
       next: () => {
