@@ -3,6 +3,14 @@
 All notable changes are listed here. Avi.js follows [Semantic Versioning](https://semver.org); all
 packages share one version.
 
+## Unreleased
+
+### Fixed
+
+- `websocket()` with a `message` schema could drop valid messages that arrived just before an
+  invalid one: the close for the bad message ran before the valid ones were handed over. Messages
+  are now handled in order, and the close comes after them.
+
 ## 1.2.0 - 2026-11-24
 
 The code is 1.2.0-rc.0's. Its changes since 1.1.2 are listed below.

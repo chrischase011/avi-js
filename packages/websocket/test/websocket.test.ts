@@ -336,6 +336,36 @@ describe('websocket()', () => {
         expect((await end).code).toBe(code);
       }
     });
+
+    it('hands over the valid messages that came before a bad one', async () => {
+      const seen: string[] = [];
+      const url = await serve([
+        {
+          method: 'GET',
+          path: '/',
+          handler: (ctx) =>
+            websocket(
+              ctx,
+              async (socket) => {
+                for await (const message of socket) seen.push(message.text);
+              },
+              { message: Chat },
+            ),
+        },
+      ]);
+      for (const bad of ['not json', Buffer.from([1])]) {
+        seen.length = 0;
+        const { ws } = await open(url);
+        const end = closed(ws);
+        ws.send(JSON.stringify({ text: 'a' }));
+        ws.send(JSON.stringify({ text: 'b' }));
+        ws.send(bad);
+        await end;
+        await vi.waitFor(() => {
+          expect(seen).toEqual(['a', 'b']);
+        });
+      }
+    });
   });
 
   it('closes with 1009 when a message is larger than maxPayload', async () => {

@@ -210,6 +210,8 @@ class Connection<T> implements WebSocketConnection<T> {
   #detached = false;
   #paused = false;
   #alive = true;
+  #rejected = false;
+  #ended = false;
   // Validation can be async; this keeps messages in order.
   #chain: Promise<void> = Promise.resolve();
   // Messages still being validated, counted with the queue.
@@ -242,8 +244,12 @@ class Connection<T> implements WebSocketConnection<T> {
       clearInterval(timer);
       ws.off('message', onMessage);
       this.#closed.abort();
-      this.#waiting?.({ done: true, value: undefined });
-      this.#waiting = undefined;
+      // Messages still being validated were received before the close; deliver them first.
+      void this.#chain.then(() => {
+        this.#ended = true;
+        this.#waiting?.({ done: true, value: undefined });
+        this.#waiting = undefined;
+      });
     });
   }
 
@@ -300,7 +306,7 @@ class Connection<T> implements WebSocketConnection<T> {
           if (this.#queue.length < QUEUE / 2) this.#resume();
           return Promise.resolve({ done: false, value });
         }
-        if (this.#closed.signal.aborted || this.#detached) {
+        if (this.#ended || this.#detached) {
           return Promise.resolve({ done: true, value: undefined });
         }
         return new Promise((resolve) => (this.#waiting = resolve));
@@ -316,7 +322,7 @@ class Connection<T> implements WebSocketConnection<T> {
   }
 
   #receive(data: RawData, binary: boolean): void {
-    if (this.#detached) return;
+    if (this.#detached || this.#rejected) return;
     const bytes = Buffer.isBuffer(data)
       ? data
       : Array.isArray(data)
@@ -327,34 +333,52 @@ class Connection<T> implements WebSocketConnection<T> {
       this.#push((binary ? bytes : bytes.toString('utf8')) as T);
       return;
     }
+    // A refusal waits for the messages before it, so the handler still gets those.
     if (binary) {
-      this.close(1003, 'Binary messages are not accepted');
+      this.#after(() => {
+        this.#reject(1003, 'Binary messages are not accepted');
+      });
       return;
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(bytes.toString('utf8'));
     } catch {
-      this.close(1007, 'Invalid JSON');
+      this.#after(() => {
+        this.#reject(1007, 'Invalid JSON');
+      });
       return;
     }
     if (this.#full()) return;
     this.#validating++;
-    this.#chain = this.#chain
-      .then(async () => {
-        const result = await schema['~standard'].validate(parsed);
-        this.#validating--;
-        if (result.issues) this.close(1007, 'Invalid message');
-        else this.#push(result.value as T);
-      })
-      .catch(() => {
-        this.close(1011, 'Internal error');
-      });
+    this.#after(async () => {
+      const result = await schema['~standard'].validate(parsed);
+      this.#validating--;
+      if (result.issues) this.#reject(1007, 'Invalid message');
+      else this.#push(result.value as T);
+    });
     this.#pauseIfFull();
   }
 
+  #after(step: () => unknown): void {
+    this.#chain = this.#chain
+      .then(async () => {
+        await step();
+      })
+      .catch(() => {
+        this.#reject(1011, 'Internal error');
+      });
+  }
+
+  /** Closes for a bad message; messages after it are dropped. */
+  #reject(code: number, reason: string): void {
+    if (this.#rejected) return;
+    this.#rejected = true;
+    this.close(code, reason);
+  }
+
   #push(value: T): void {
-    if (this.#detached || this.#ws.readyState !== WebSocket.OPEN) return;
+    if (this.#detached || this.#rejected) return;
     const waiting = this.#waiting;
     if (waiting) {
       this.#waiting = undefined;
