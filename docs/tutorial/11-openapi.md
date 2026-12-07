@@ -71,6 +71,9 @@ route({
 @Get('/:id', { schema: { params: UserId }, openapi: { summary: 'Get a user' } })
 ```
 
+`openapi: { exclude: true }` leaves a route out of the document, such as an internal route or a
+[WebSocket](19-websockets.md#openapi).
+
 ## Turning schemas into JSON Schema
 
 Validation schemas and JSON Schema are different things, so the generator needs a converter:

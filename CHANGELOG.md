@@ -19,6 +19,15 @@ packages share one version.
   It now rejects with `this value has no JSON form`, with the JSON error as its `cause`.
 - The `405` for a WebSocket handshake that is not a `GET` had no `Allow` header.
 
+### Docs
+
+- Chapter 19 signs sockets in with a guard on the socket route alone. Its earlier wording could
+  lead to app-wide auth that accepts `?token=` on every route, since any client can send an
+  `Upgrade` header.
+- Chapter 19's snippets compile as written: the user's `id` from chapter 5, the `PubSub.module`
+  import, a complete `src/pubsub.ts` and a `node:test` test. It also shows how to leave socket
+  routes out of OpenAPI, and chapter 11 documents `openapi: { exclude: true }`.
+
 ## 1.2.0 - 2026-11-24
 
 The code is 1.2.0-rc.0's. Its changes since 1.1.2 are listed below.

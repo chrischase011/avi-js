@@ -92,24 +92,52 @@ server does not try to recover.
 
 ## Signing in
 
-Guards run before the connection opens, so protect a socket like any route, with a guard such as
-`signedIn` from [chapter 5](05-request-pipeline.md#guards):
+Guards run before the connection opens, so protect a socket like any route. A guard that refuses
+sends an ordinary response, such as `401`, and the browser's `onerror` fires.
+
+Browsers cannot set headers such as `Authorization` on a WebSocket, so a page sends its token in
+the query string (`new WebSocket(`${url}?token=${token}`)`), in a cookie, or as the first message.
+For the query string, read the token in a guard on the socket route alone:
+
+```ts
+// src/common/socket-auth.guard.ts
+import { HttpError, type Context } from '@avijs/core';
+import { SessionStore } from './sessions.js';
+
+/** Signs in from `?token=`. For socket routes only. */
+export class SocketAuth {
+  constructor(private readonly sessions: SessionStore) {}
+
+  async canActivate(ctx: Context) {
+    const token = ctx.query.get('token');
+    const user = token ? await this.sessions.find(token) : undefined;
+    if (!user) throw new HttpError(401, 'Sign in first');
+    ctx.state.user = user;
+    return true;
+  }
+}
+```
 
 ```ts
 @Get('/')
-@UseGuards(signedIn)
+@UseGuards(SocketAuth)
 connect(ctx: Context) {
   const user = ctx.need('user');
   return websocket(ctx, async (socket) => {
-    await socket.send({ hello: user.name });
+    await socket.send({ hello: user.id });
   });
 }
 ```
 
-A guard that refuses sends an ordinary response, such as `401`, and the browser's `onerror` fires.
-Browsers cannot set headers such as `Authorization` on a WebSocket. Send the token in the query
-string (`new WebSocket(`${url}?token=${token}`)`), in a cookie, or as the first message. Avi.js
-never logs query strings, but proxies in front of it may.
+Do not teach app-wide middleware, or a guard shared with other routes, to read `?token=`. Tokens
+in URLs end up in proxy logs and browser history, so keep them to the one route that needs them.
+Checking for an `Upgrade` header does not help: any client can send one, and Avi.js runs upgrade
+requests through the same routes as the rest. When a controller's other routes use a header guard
+on the class, give the socket route a controller of its own. Avi.js never logs query strings, but
+proxies in front of it may.
+
+Like any class guard, `SocketAuth` gets its dependencies from the module it is used in, so that
+module provides or imports `SessionStore`.
 
 Request-scoped providers are disposed once the route returns. Read what you need from them in the
 route, before returning `websocket()`, not inside the handler.
@@ -150,7 +178,7 @@ import { Controller, Get, UseGuards, type Context } from '@avijs/core';
 import { websocket } from '@avijs/websocket';
 import * as v from 'valibot';
 import { ChatEvents, PubSub } from '../../pubsub.js';
-import { signedIn } from '../auth/guards.js';
+import { SocketAuth } from '../../common/socket-auth.guard.js';
 
 const Say = v.object({ text: v.pipe(v.string(), v.maxLength(500)) });
 
@@ -159,7 +187,7 @@ export class RoomsController {
   constructor(private readonly pubsub: PubSub) {}
 
   @Get('/:room')
-  @UseGuards(signedIn)
+  @UseGuards(SocketAuth)
   join(ctx: Context<object, { room: string }>) {
     const room = ctx.params.room;
     const user = ctx.need('user');
@@ -174,7 +202,7 @@ export class RoomsController {
         };
         const listen = async () => {
           for await (const message of socket) {
-            await this.pubsub.publish(ChatEvents, { room, from: user.name, text: message.text });
+            await this.pubsub.publish(ChatEvents, { room, from: user.id, text: message.text });
           }
         };
         await Promise.all([broadcast(), listen()]);
@@ -186,9 +214,33 @@ export class RoomsController {
 ```
 
 ```ts
+// src/modules/rooms/rooms.module.ts
+import { Module } from '@avijs/core';
+import { SessionStore } from '../../common/sessions.js';
+import { PubSub } from '../../pubsub.js';
+import { RoomsController } from './rooms.controller.js';
+
+@Module({
+  imports: [PubSub.module],
+  providers: [SessionStore],
+  controllers: [RoomsController],
+})
+export class RoomsModule {}
+```
+
+```ts
 // src/pubsub.ts
+import type { TokenType } from '@avijs/core';
+import { clusterAdapter, defineChannel, definePubSub } from '@avijs/pubsub';
+
+export const PubSub = definePubSub({ adapter: clusterAdapter() });
+export type PubSub = TokenType<typeof PubSub>;
+
 export const ChatEvents = defineChannel<{ room: string; from: string; text: string }>('chat');
 ```
+
+Without `PubSub.module` in `imports`, startup fails with
+`PubSub is not provided by RoomsModule`.
 
 The subscription stops when `socket.signal` aborts, so nothing is left behind when a client
 leaves. Run both loops through `Promise.all`, so an error in either reaches the handler: the
@@ -218,24 +270,37 @@ When the app shuts down, each connection is closed with code `1001` ("going away
 know to reconnect, possibly to another worker. Connections still open after `shutdownTimeout` are
 destroyed. Requests to connect during shutdown get `503`.
 
+## OpenAPI
+
+OpenAPI cannot describe a WebSocket, and [`@avijs/openapi`](11-openapi.md) would list a socket
+route as an ordinary `GET`. Leave it out of the document:
+
+```ts
+@Get('/:room', { openapi: { exclude: true } })
+```
+
 ## Testing
 
 Connect to the app from a test with the `WebSocket` built into Node.js 22:
 
 ```ts
+// src/modules/echo/echo.test.ts
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
 import { createTestClient, type TestClient } from '@avijs/testing';
+import { AppModule } from '../../app.module.js';
 
 let client: TestClient;
-beforeEach(async () => {
+before(async () => {
   client = await createTestClient(AppModule);
 });
-afterEach(() => client.close());
+after(() => client.close());
 
-it('echoes', async () => {
+test('echoes', async () => {
   const ws = new WebSocket(`${client.url.replace('http', 'ws')}/echo`);
-  const reply = new Promise((resolve) => (ws.onmessage = (e) => resolve(e.data)));
+  const reply = new Promise((resolve) => (ws.onmessage = (event) => resolve(event.data)));
   ws.onopen = () => ws.send('hi');
-  expect(await reply).toBe('echo: hi');
+  assert.equal(await reply, 'echo: hi');
   ws.close();
 });
 ```
