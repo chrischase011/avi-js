@@ -44,7 +44,8 @@ export function upgrade(
   const asked = ctx.headers.upgrade?.toLowerCase();
   if (!upgradeRequests.has(ctx) || asked !== options.protocol.toLowerCase()) {
     throw new HttpError(426, `This route expects a ${options.protocol} connection`, {
-      headers: { connection: 'Upgrade', upgrade: options.protocol },
+      // No `Connection: Upgrade`: it would replace the `close` an upgrade request's answer needs.
+      headers: { upgrade: options.protocol },
     });
   }
   return new Upgrade(options.protocol, accept);

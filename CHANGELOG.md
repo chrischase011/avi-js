@@ -10,6 +10,9 @@ packages share one version.
 - `websocket()` with a `message` schema could drop valid messages that arrived just before an
   invalid one: the close for the bad message ran before the valid ones were handed over. Messages
   are now handled in order, and the close comes after them.
+- The 426 that `upgrade()` and `websocket()` send to an upgrade request for another protocol said
+  `Connection: Upgrade`, which replaced `Connection: close`. A client could then reuse the
+  connection the server was closing and get `ECONNRESET`.
 
 ## 1.2.0 - 2026-11-24
 

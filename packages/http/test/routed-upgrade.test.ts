@@ -116,7 +116,11 @@ describe('upgrade()', () => {
     const res = await fetch(`${running.url}/echo`);
     expect(res.status).toBe(426);
     expect(res.headers.get('upgrade')).toBe('echo');
-    expect(refused(await ask(running.port, '/echo', 'websocket')).status).toBe(426);
+    expect(res.headers.get('connection')).toBe('keep-alive');
+    const other = refused(await ask(running.port, '/echo', 'websocket'));
+    expect(other.status).toBe(426);
+    // The server closes this connection, so the client must not keep it for reuse.
+    expect(other.headers.connection).toBe('close');
   });
 
   it('reports an accepted upgrade to onResponse as a 101 once the connection ends', async () => {
