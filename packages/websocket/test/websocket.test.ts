@@ -648,15 +648,17 @@ describe('clients', () => {
   });
 
   it('rejects sending a value with no JSON form', async () => {
-    let sent: Promise<void> | undefined;
+    const cycle: Record<string, unknown> = {};
+    cycle['self'] = cycle;
+    let sent: Promise<void>[] | undefined;
     const url = await serve([
       {
         method: 'GET',
         path: '/',
         handler: (ctx) =>
           websocket(ctx, (socket) => {
-            sent = socket.send(undefined);
-            sent.catch(() => undefined);
+            sent = [undefined, 10n, cycle].map((value) => socket.send(value));
+            for (const promise of sent) promise.catch(() => undefined);
           }),
       },
     ]);
@@ -664,6 +666,6 @@ describe('clients', () => {
     await vi.waitFor(() => {
       expect(sent).toBeDefined();
     });
-    await expect(sent).rejects.toThrow('no JSON form');
+    for (const promise of sent ?? []) await expect(promise).rejects.toThrow('no JSON form');
   });
 });

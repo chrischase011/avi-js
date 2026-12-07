@@ -274,9 +274,18 @@ class Connection<T> implements WebSocketConnection<T> {
     const ws = this.#ws;
     if (ws.readyState !== WebSocket.OPEN) return Promise.resolve();
     const binary = data instanceof Uint8Array || data instanceof ArrayBuffer;
+    let payload = data as string | Uint8Array | ArrayBuffer | undefined;
+    if (!binary && typeof data !== 'string') {
+      try {
+        payload = JSON.stringify(data);
+      } catch (error) {
+        // A BigInt or a cycle.
+        return Promise.reject(
+          new TypeError('websocket send: this value has no JSON form', { cause: error }),
+        );
+      }
+    }
     // JSON.stringify gives undefined for functions and undefined itself.
-    const payload =
-      binary || typeof data === 'string' ? data : (JSON.stringify(data) as string | undefined);
     if (payload === undefined) {
       return Promise.reject(new TypeError('websocket send: this value has no JSON form'));
     }
