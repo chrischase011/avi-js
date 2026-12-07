@@ -251,6 +251,31 @@ describe('websocket()', () => {
     ]);
   });
 
+  it('answers a HEAD handshake with a 405 that allows GET', async () => {
+    const { port } = new URL(await serve([echo]));
+    const res = await new Promise<{ status: number; allow?: string }>((resolve, reject) => {
+      const req = request({
+        port,
+        host: '127.0.0.1',
+        path: '/echo',
+        method: 'HEAD',
+        headers: {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          'sec-websocket-version': '13',
+        },
+      });
+      req.on('response', (response) => {
+        response.resume();
+        resolve({ status: response.statusCode ?? 0, allow: response.headers.allow });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    expect(res).toEqual({ status: 405, allow: 'GET' });
+  });
+
   it('sends the request id and hook headers with the 101', async () => {
     const url = await serve([echo], {
       onRequest: [

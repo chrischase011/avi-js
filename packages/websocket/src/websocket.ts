@@ -112,7 +112,9 @@ const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /** The checks `ws` makes, done here so a refusal is an ordinary error response. */
 function checkHandshake(ctx: Context): void {
-  if (ctx.method !== 'GET') throw new HttpError(405, 'A WebSocket handshake must be a GET');
+  if (ctx.method !== 'GET') {
+    throw new HttpError(405, 'A WebSocket handshake must be a GET', { headers: { allow: 'GET' } });
+  }
   const key = ctx.headers['sec-websocket-key'];
   if (key === undefined || !KEY.test(key)) {
     throw new HttpError(400, 'Missing or invalid Sec-WebSocket-Key header');

@@ -17,6 +17,7 @@ packages share one version.
   `A connection can be iterated only once`.
 - `socket.send()` threw at once for a BigInt or a cycle, instead of returning a rejected promise.
   It now rejects with `this value has no JSON form`, with the JSON error as its `cause`.
+- The `405` for a WebSocket handshake that is not a `GET` had no `Allow` header.
 
 ## 1.2.0 - 2026-11-24
 
